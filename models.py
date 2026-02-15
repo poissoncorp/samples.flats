@@ -17,67 +17,77 @@ class GeoPoint:
         return {"latitude": self.latitude, "longitude": self.longitude}
 
 
-class EVCharger:
-    """EV Charger model for RavenDB with geospatial data."""
+class Flat:
+    """Flat/Apartment model for RavenDB with geospatial data."""
 
     def __init__(
         self,
-        name: str = None,
-        operator_name: str = None,
+        title: str = None,
         address: str = None,
         location: GeoPoint = None,
-        charger_types: Optional[List[str]] = None,
-        power_kw: Optional[float] = None,
-        num_ports: Optional[int] = None,
-        available_24_7: Optional[bool] = None,
+        price_per_month: Optional[float] = None,
+        bedrooms: Optional[int] = None,
+        bathrooms: Optional[int] = None,
+        area_sqm: Optional[float] = None,
+        furnished: Optional[bool] = None,
+        available_from: Optional[str] = None,
+        description: Optional[str] = None,
     ):
-        self.name = name
-        self.operator_name = operator_name
+        self.title = title
         self.address = address
         self.location = location
-        self.charger_types = charger_types or []
-        self.power_kw = power_kw
-        self.num_ports = num_ports
-        self.available_24_7 = available_24_7
+        self.price_per_month = price_per_month
+        self.bedrooms = bedrooms
+        self.bathrooms = bathrooms
+        self.area_sqm = area_sqm
+        self.furnished = furnished
+        self.available_from = available_from
+        self.description = description
 
     @classmethod
     def from_json(cls, json_data: dict):
         return cls(
-            name=json_data.get("name"),
-            operator_name=json_data.get("operator_name"),
+            title=json_data.get("title"),
             address=json_data.get("address"),
             location=GeoPoint.from_json(json_data.get("location", {})),
-            charger_types=json_data.get("charger_types", []),
-            power_kw=json_data.get("power_kw"),
-            num_ports=json_data.get("num_ports"),
-            available_24_7=json_data.get("available_24_7"),
+            price_per_month=json_data.get("price_per_month"),
+            bedrooms=json_data.get("bedrooms"),
+            bathrooms=json_data.get("bathrooms"),
+            area_sqm=json_data.get("area_sqm"),
+            furnished=json_data.get("furnished"),
+            available_from=json_data.get("available_from"),
+            description=json_data.get("description"),
         )
 
     def to_json(self) -> dict:
         return {
-            "name": self.name,
-            "operator_name": self.operator_name,
+            "title": self.title,
             "address": self.address,
             "location": self.location.to_json(),
-            "charger_types": self.charger_types,
-            "power_kw": self.power_kw,
-            "num_ports": self.num_ports,
-            "available_24_7": self.available_24_7,
+            "price_per_month": self.price_per_month,
+            "bedrooms": self.bedrooms,
+            "bathrooms": self.bathrooms,
+            "area_sqm": self.area_sqm,
+            "furnished": self.furnished,
+            "available_from": self.available_from,
+            "description": self.description,
         }
 
 
-class EVChargerResponse(BaseModel):
-    """Response model for EV charger API."""
+class FlatResponse(BaseModel):
+    """Response model for flat API."""
 
-    name: str
-    operator_name: str
+    title: str
     address: str
     latitude: float
     longitude: float
-    charger_types: Optional[List[str]] = None
-    power_kw: Optional[float] = None
-    num_ports: Optional[int] = None
-    available_24_7: Optional[bool] = None
+    price_per_month: Optional[float] = None
+    bedrooms: Optional[int] = None
+    bathrooms: Optional[int] = None
+    area_sqm: Optional[float] = None
+    furnished: Optional[bool] = None
+    available_from: Optional[str] = None
+    description: Optional[str] = None
     distance: Optional[float] = None  # Distance in kilometers
     google_maps_link: Optional[str] = None  # Google Maps link
 
@@ -88,3 +98,4 @@ class SearchByRadiusRequest(BaseModel):
     latitude: float
     longitude: float
     radius_km: float
+    sort_by: Optional[str] = "distance"  # "distance" or "price"

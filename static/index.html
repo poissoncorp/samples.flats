@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>France EV Charger Finder - Geospatial Search</title>
+    <title>Paris Flat Finder - Geospatial Search</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
         * {
@@ -114,6 +114,35 @@
             background: #545b62;
         }
 
+        .sort-buttons {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .sort-btn {
+            flex: 1;
+            padding: 8px;
+            background: #e9ecef;
+            color: #495057;
+            border: 2px solid #dee2e6;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .sort-btn:hover {
+            background: #dee2e6;
+        }
+
+        .sort-btn.active {
+            background: #007bff;
+            color: white;
+            border-color: #007bff;
+        }
+
         .info-text {
             font-size: 11px;
             color: #888;
@@ -163,7 +192,7 @@
             padding: 10px;
         }
 
-        .charger-card {
+        .flat-card {
             background: white;
             border: 1px solid #e0e0e0;
             border-radius: 8px;
@@ -173,47 +202,58 @@
             transition: all 0.2s;
         }
 
-        .charger-card:hover {
+        .flat-card:hover {
             box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-            border-color: #28a745;
+            border-color: #007bff;
             transform: translateY(-2px);
         }
 
-        .charger-name {
+        .flat-title {
             font-weight: 600;
             color: #333;
             margin-bottom: 6px;
             font-size: 15px;
         }
 
-        .charger-info {
+        .flat-info {
             font-size: 12px;
             color: #666;
             margin-bottom: 4px;
         }
 
-        .charger-distance {
+        .flat-price {
+            font-size: 14px;
+            color: #007bff;
+            font-weight: 700;
+            margin-top: 8px;
+        }
+
+        .flat-distance {
             font-size: 13px;
             color: #28a745;
             font-weight: 600;
             margin-top: 8px;
         }
 
-        .charger-types {
+        .flat-badges {
             display: flex;
             gap: 4px;
             flex-wrap: wrap;
             margin-top: 6px;
         }
 
-        .type-badge {
+        .badge {
             display: inline-block;
             padding: 2px 8px;
-            background: #28a745;
+            background: #6c757d;
             color: white;
             border-radius: 4px;
             font-size: 10px;
             font-weight: 500;
+        }
+
+        .badge.furnished {
+            background: #28a745;
         }
 
         .no-results {
@@ -248,13 +288,13 @@
         <!-- Search Panel (Left) -->
         <div class="search-panel">
             <div class="panel-header">
-                <h1>⚡ France EV Charger Finder</h1>
-                <p class="subtitle">Find charging stations across France</p>
+                <h1>🏠 Paris Flat Finder</h1>
+                <p class="subtitle">Find flats to rent in Paris</p>
             </div>
 
             <!-- Search by Radius -->
             <div class="search-section">
-                <h2>🔋 Search by Range</h2>
+                <h2>📍 Search by Area</h2>
                 <div class="form-group">
                     <label>Latitude</label>
                     <input type="number" id="radiusLat" step="0.0001" value="48.8566" placeholder="48.8566">
@@ -264,16 +304,23 @@
                     <input type="number" id="radiusLng" step="0.0001" value="2.3522" placeholder="2.3522">
                 </div>
                 <div class="form-group">
-                    <label>Range Left (km)</label>
-                    <input type="number" id="radiusKm" step="1" value="200" placeholder="200" min="1">
+                    <label>Search Radius (km)</label>
+                    <input type="number" id="radiusKm" step="0.5" value="3" placeholder="3" min="0.5">
                 </div>
-                <button onclick="searchByRadius()">Find Chargers in Range</button>
-                <p class="info-text">💡 Click on map to set your location</p>
+                <div class="form-group">
+                    <label>Sort Results By</label>
+                    <div class="sort-buttons">
+                        <button class="sort-btn active" id="sortDistance" onclick="setSortBy('distance')">📍 Distance</button>
+                        <button class="sort-btn" id="sortPrice" onclick="setSortBy('price')">💰 Price</button>
+                    </div>
+                </div>
+                <button onclick="searchByRadius()">Find Flats Nearby</button>
+                <p class="info-text">💡 Click on map to set your search location</p>
             </div>
 
             <!-- Quick Actions -->
             <div class="search-section">
-                <button class="secondary" onclick="showAllChargers()">Show All Chargers</button>
+                <button class="secondary" onclick="showAllFlats()">Show All Flats</button>
             </div>
         </div>
 
@@ -281,16 +328,16 @@
         <div class="results-panel" id="resultsPanel">
             <div class="results-header">
                 <h3>Search Results</h3>
-                <div class="results-count"><span id="resultCount">0</span> chargers found</div>
+                <div class="results-count"><span id="resultCount">0</span> flats found</div>
             </div>
-            <div class="results-list" id="chargerList"></div>
+            <div class="results-list" id="flatList"></div>
         </div>
     </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
-        // Initialize map centered on France (centered between Paris and Lyon)
-        const map = L.map('map').setView([46.6034, 1.8883], 6);
+        // Initialize map centered on Paris
+        const map = L.map('map').setView([48.8566, 2.3522], 12);
 
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '© OpenStreetMap contributors'
@@ -299,6 +346,24 @@
         let markers = [];
         let searchCircle = null;
         let searchCenterMarker = null;
+        let currentSortBy = 'distance';
+
+        function setSortBy(sortBy) {
+            currentSortBy = sortBy;
+
+            // Update button states
+            document.getElementById('sortDistance').classList.toggle('active', sortBy === 'distance');
+            document.getElementById('sortPrice').classList.toggle('active', sortBy === 'price');
+
+            // Re-run search if we have search parameters
+            const lat = parseFloat(document.getElementById('radiusLat').value);
+            const lng = parseFloat(document.getElementById('radiusLng').value);
+            const radius = parseFloat(document.getElementById('radiusKm').value);
+
+            if (!isNaN(lat) && !isNaN(lng) && !isNaN(radius)) {
+                searchByRadius(false); // Don't auto-zoom when just changing sort
+            }
+        }
 
         // Click on map to move search center and trigger search
         map.on('click', function(e) {
@@ -337,35 +402,28 @@
             // Note: We keep searchCenterMarker so users can see where they clicked
         }
 
-        function displayChargers(chargers, autoZoom = true) {
+        function displayFlats(flats, autoZoom = true) {
             clearMarkers();
 
-            const listDiv = document.getElementById('chargerList');
+            const listDiv = document.getElementById('flatList');
             const resultsPanel = document.getElementById('resultsPanel');
             listDiv.innerHTML = '';
-            document.getElementById('resultCount').textContent = chargers.length;
+            document.getElementById('resultCount').textContent = flats.length;
 
             // Show results panel
-            if (chargers.length > 0) {
+            if (flats.length > 0) {
                 resultsPanel.classList.add('visible');
             } else {
                 resultsPanel.classList.remove('visible');
                 return;
             }
 
-            // Sort chargers by distance (if distance is available)
-            const sortedChargers = [...chargers].sort((a, b) => {
-                if (a.distance !== undefined && b.distance !== undefined) {
-                    return a.distance - b.distance;
-                }
-                return 0;
-            });
-
-            sortedChargers.forEach(charger => {
-                // Add marker to map with green color for EV chargers
-                const marker = L.marker([charger.latitude, charger.longitude], {
+            // Flats are already sorted by the backend based on currentSortBy
+            flats.forEach(flat => {
+                // Add marker to map with blue color for flats
+                const marker = L.marker([flat.latitude, flat.longitude], {
                     icon: L.icon({
-                        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
+                        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
                         shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
                         iconSize: [25, 41],
                         iconAnchor: [12, 41],
@@ -375,37 +433,42 @@
                 })
                     .addTo(map)
                     .bindPopup(`
-                        <strong>${charger.name}</strong><br>
-                        Operator: ${charger.operator_name}<br>
-                        ${charger.address}<br>
-                        ${charger.power_kw ? '⚡ ' + charger.power_kw + ' kW' : ''}
-                        ${charger.num_ports ? ' • ' + charger.num_ports + ' ports' : ''}
-                        ${charger.available_24_7 ? '<br>🕐 24/7 Available' : ''}
-                        ${charger.distance ? '<br>📍 ' + charger.distance.toFixed(2) + ' km' : ''}
-                        ${charger.google_maps_link ? '<br><a href="' + charger.google_maps_link + '" target="_blank" style="color: #4285f4; text-decoration: none; font-weight: 500;">🗺️ Check route in Google Maps</a>' : ''}
+                        <strong>${flat.title}</strong><br>
+                        ${flat.address}<br>
+                        💰 €${flat.price_per_month}/month<br>
+                        🛏️ ${flat.bedrooms} bed • 🚿 ${flat.bathrooms} bath<br>
+                        📐 ${flat.area_sqm} m²
+                        ${flat.furnished ? '<br>✅ Furnished' : '<br>❌ Unfurnished'}
+                        ${flat.available_from ? '<br>📅 Available: ' + flat.available_from : ''}
+                        ${flat.distance ? '<br>📍 ' + flat.distance.toFixed(2) + ' km away' : ''}
+                        ${flat.google_maps_link ? '<br><a href="' + flat.google_maps_link + '" target="_blank" style="color: #4285f4; text-decoration: none; font-weight: 500;">🗺️ View on Google Maps</a>' : ''}
                     `);
                 markers.push(marker);
 
                 // Add to list
                 const card = document.createElement('div');
-                card.className = 'charger-card';
+                card.className = 'flat-card';
                 card.onclick = () => {
                     marker.openPopup();
-                    map.setView([charger.latitude, charger.longitude], 15);
+                    map.setView([flat.latitude, flat.longitude], 15);
                 };
 
-                const typeBadges = charger.charger_types ? charger.charger_types.map(type =>
-                    `<span class="type-badge">${type}</span>`
-                ).join('') : '';
+                const badges = [];
+                if (flat.furnished) {
+                    badges.push('<span class="badge furnished">Furnished</span>');
+                }
+                badges.push(`<span class="badge">${flat.bedrooms} bed</span>`);
+                badges.push(`<span class="badge">${flat.bathrooms} bath</span>`);
+                badges.push(`<span class="badge">${flat.area_sqm} m²</span>`);
 
                 card.innerHTML = `
-                    <div class="charger-name">${charger.name}</div>
-                    <div class="charger-info">🔌 ${charger.operator_name}</div>
-                    <div class="charger-info">${charger.power_kw ? '⚡ ' + charger.power_kw + ' kW' : ''} ${charger.num_ports ? ' • ' + charger.num_ports + ' ports' : ''}</div>
-                    ${charger.available_24_7 ? '<div class="charger-info">🕐 24/7 Available</div>' : ''}
-                    ${charger.distance ? `<div class="charger-distance">📍 ${charger.distance.toFixed(2)} km away</div>` : ''}
-                    ${typeBadges ? `<div class="charger-types">${typeBadges}</div>` : ''}
-                    ${charger.google_maps_link ? `<a href="${charger.google_maps_link}" target="_blank" class="google-maps-link">🗺️ Check route in Google Maps</a>` : ''}
+                    <div class="flat-title">${flat.title}</div>
+                    <div class="flat-price">€${flat.price_per_month}/month</div>
+                    <div class="flat-info">📍 ${flat.address}</div>
+                    ${flat.available_from ? `<div class="flat-info">📅 Available: ${flat.available_from}</div>` : ''}
+                    ${flat.distance ? `<div class="flat-distance">📍 ${flat.distance.toFixed(2)} km away</div>` : ''}
+                    <div class="flat-badges">${badges.join('')}</div>
+                    ${flat.google_maps_link ? `<a href="${flat.google_maps_link}" target="_blank" class="google-maps-link">🗺️ View on Google Maps</a>` : ''}
                 `;
                 listDiv.appendChild(card);
             });
@@ -429,40 +492,41 @@
                     body: JSON.stringify({
                         latitude: lat,
                         longitude: lng,
-                        radius_km: radius
+                        radius_km: radius,
+                        sort_by: currentSortBy
                     })
                 });
 
-                const chargers = await response.json();
-                displayChargers(chargers, autoZoom);
+                const flats = await response.json();
+                displayFlats(flats, autoZoom);
 
                 // Draw search circle
                 searchCircle = L.circle([lat, lng], {
                     radius: radius * 1000, // Convert km to meters
-                    color: '#28a745',
-                    fillColor: '#28a745',
+                    color: '#007bff',
+                    fillColor: '#007bff',
                     fillOpacity: 0.1
                 }).addTo(map);
 
             } catch (error) {
                 console.error('Error:', error);
-                alert('Error searching EV chargers');
+                alert('Error searching flats');
             }
         }
 
-        async function showAllChargers() {
+        async function showAllFlats() {
             try {
-                const response = await fetch('/api/chargers');
-                const chargers = await response.json();
-                displayChargers(chargers);
+                const response = await fetch('/api/flats');
+                const flats = await response.json();
+                displayFlats(flats);
             } catch (error) {
                 console.error('Error:', error);
-                alert('Error loading EV chargers');
+                alert('Error loading flats');
             }
         }
 
-        // Load all chargers on page load
-        window.onload = showAllChargers;
+        // Load all flats on page load
+        window.onload = showAllFlats;
     </script>
 </body>
 </html>

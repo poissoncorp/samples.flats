@@ -10,11 +10,11 @@ import os
 from ravendb.documents.indexes.spatial.configuration import SpatialUnits
 from ravendb.serverwide.database_record import DatabaseRecord
 
-from models import EVCharger, EVChargerResponse, SearchByRadiusRequest
-from seed_data import SAMPLE_CHARGERS
+from models import Flat, FlatResponse, SearchByRadiusRequest
+from seed_data import SAMPLE_FLATS
 
 # Initialize FastAPI app
-app = FastAPI(title="France EV Charger Finder API")
+app = FastAPI(title="Paris Flat Finder API")
 
 # Configure CORS
 app.add_middleware(
@@ -27,24 +27,24 @@ app.add_middleware(
 
 # RavenDB configuration - using live test server
 RAVENDB_URL = os.getenv("RAVENDB_URL", "http://live-test.ravendb.net")
-DATABASE_NAME = "EVChargerDB"
+DATABASE_NAME = "ParisFlatDB"
 
 # Initialize document store
 store = DocumentStore(urls=[RAVENDB_URL], database=DATABASE_NAME)
 store.initialize()
 
 
-# Define spatial index for EV chargers
-class EVChargers_SpatialIndex(AbstractIndexCreationTask):
-    """Spatial index for EV charger locations."""
+# Define spatial index for flats
+class Flats_SpatialIndex(AbstractIndexCreationTask):
+    """Spatial index for flat locations."""
     def __init__(self):
         super().__init__()
         self.map = """
-        from charger in docs.EVChargers
+        from flat in docs.Flats
         select new {
-            charger.name,
-            charger.operator_name,
-            location = this.CreateSpatialField(charger.location.latitude, charger.location.longitude)
+            flat.title,
+            flat.address,
+            location = this.CreateSpatialField(flat.location.latitude, flat.location.longitude)
         }
         """
 
@@ -77,30 +77,32 @@ def generate_google_maps_link(latitude: float, longitude: float) -> str:
 
 
 def convert_to_response(
-    charger: EVCharger, distance: float = None
-) -> EVChargerResponse:
+    flat: Flat, distance: float = None
+) -> FlatResponse:
     """
-    Convert EVCharger document to EVChargerResponse. If distance is provided, include it in the response.
-    Distance is provided if the EVCharger was queried using a spatial query.
+    Convert Flat document to FlatResponse. If distance is provided, include it in the response.
+    Distance is provided if the Flat was queried using a spatial query.
     """
-    latitude = charger.location.latitude
-    longitude = charger.location.longitude
+    latitude = flat.location.latitude
+    longitude = flat.location.longitude
     google_maps_link = (
         generate_google_maps_link(latitude, longitude)
         if latitude and longitude
         else None
     )
 
-    return EVChargerResponse(
-        name=charger.name,
-        operator_name=charger.operator_name,
-        address=charger.address,
+    return FlatResponse(
+        title=flat.title,
+        address=flat.address,
         latitude=latitude,
         longitude=longitude,
-        charger_types=charger.charger_types,
-        power_kw=charger.power_kw,
-        num_ports=charger.num_ports,
-        available_24_7=charger.available_24_7,
+        price_per_month=flat.price_per_month,
+        bedrooms=flat.bedrooms,
+        bathrooms=flat.bathrooms,
+        area_sqm=flat.area_sqm,
+        furnished=flat.furnished,
+        available_from=flat.available_from,
+        description=flat.description,
         distance=distance,
         google_maps_link=google_maps_link,
     )
@@ -113,18 +115,18 @@ async def startup_event():
     ensure_database_exists()
 
     # Create spatial index
-    EVChargers_SpatialIndex().execute(store)
+    Flats_SpatialIndex().execute(store)
 
     with store.open_session() as session:
         # Check if data already exists
-        existing = list(session.query(object_type=EVCharger).take(1))
+        existing = list(session.query(object_type=Flat).take(1))
 
         if not existing:
-            print("Seeding database with sample EV charger data...")
-            for charger in SAMPLE_CHARGERS:
-                session.store(charger)
+            print("Seeding database with sample flat data...")
+            for flat in SAMPLE_FLATS:
+                session.store(flat)
             session.save_changes()
-            print(f"Seeded {len(SAMPLE_CHARGERS)} EV chargers")
+            print(f"Seeded {len(SAMPLE_FLATS)} flats")
         else:
             print("Database already contains data")
 
@@ -145,47 +147,55 @@ async def root():
     return FileResponse("static/index.html")
 
 
-@app.get("/api/chargers", response_model=List[EVChargerResponse])
-async def get_all_chargers():
-    """Get all EV chargers."""
+@app.get("/api/flats", response_model=List[FlatResponse])
+async def get_all_flats():
+    """Get all flats."""
     with store.open_session() as session:
-        chargers = list(session.query(object_type=EVCharger))
-        return [convert_to_response(c) for c in chargers]
+        flats = list(session.query(object_type=Flat))
+        return [convert_to_response(f) for f in flats]
 
 
-@app.post("/api/search/radius", response_model=List[EVChargerResponse])
+@app.post("/api/search/radius", response_model=List[FlatResponse])
 async def search_by_radius(request: SearchByRadiusRequest):
     """
-    Search EV chargers within a radius from a point.
+    Search flats within a radius from a point.
 
     Args:
-        request: Contains latitude, longitude, and radius in kilometers
+        request: Contains latitude, longitude, radius in kilometers, and sort_by option
 
     Returns:
-        List of EV chargers within the specified radius, sorted by distance
+        List of flats within the specified radius, sorted by distance or price
     """
     with store.open_session() as session:
         # Use RavenDB spatial query with the spatial index
-        query = session.query_index_type(EVChargers_SpatialIndex, EVCharger)
+        query = session.query_index_type(Flats_SpatialIndex, Flat)
 
-        # Spatial search within radius using within_radius
-        results = list(
-            query.within_radius_of(
-                "location",
-                request.radius_km,
-                request.latitude,
-                request.longitude,
-                SpatialUnits.KILOMETERS,
-            ).order_by_distance("location", request.latitude, request.longitude)
+        # Spatial search within radius
+        query = query.within_radius_of(
+            "location",
+            request.radius_km,
+            request.latitude,
+            request.longitude,
+            SpatialUnits.KILOMETERS,
         )
+
+        # Apply sorting based on request
+        if request.sort_by == "price":
+            # Sort by price, then by distance
+            query = query.order_by("price_per_month")
+        else:
+            # Default: sort by distance
+            query = query.order_by_distance("location", request.latitude, request.longitude)
+
+        results = list(query)
 
         # Get distances
         response = []
-        for charger in results:
+        for flat in results:
             # Get distance metadata
-            metadata = session.advanced.get_metadata_for(charger)
+            metadata = session.advanced.get_metadata_for(flat)
             distance = metadata.get("@spatial", {}).get("Distance")
-            response.append(convert_to_response(charger, distance))
+            response.append(convert_to_response(flat, distance))
 
         return response
 
