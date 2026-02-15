@@ -1,162 +1,191 @@
-# France EV Charger Finder - Geospatial Search with RavenDB
+# Paris Flat Finder - RavenDB Geospatial Demo
 
-A demo geospatial application that allows searching for EV charging stations across France using RavenDB's spatial queries, FastAPI backend, and an interactive map frontend.
+A demonstration of RavenDB's geospatial capabilities for searching rental apartments in Paris using spatial queries.
 
-## Features
+## Quick Start
 
-- 🗺️ **Interactive Map**: Visualize EV chargers across France on an OpenStreetMap-based interface using Leaflet.js
-- 🔋 **Range-Based Search**: Find EV chargers within your remaining battery range from any location
-- 🌍 **France-Wide Coverage**: Pre-populated with 18 EV charging stations across 6 major French cities:
-  - Paris (3 stations)
-  - Lyon (3 stations)
-  - Marseille (3 stations)
-  - Toulouse (3 stations)
-  - Nice (3 stations)
-  - Bordeaux (3 stations)
-- 🗺️ **Google Maps Integration**: Direct links to navigate to charging stations
-- 🔌 **Real-time Results**: Fast geospatial queries powered by RavenDB
+### Installation
 
-## Technology Stack
-
-- **Backend**: FastAPI (Python)
-- **Database**: RavenDB with geospatial indexing
-- **Frontend**: HTML, CSS, JavaScript with Leaflet.js
-- **Package Manager**: uv
-
-## Prerequisites
-
-- Python 3.14+
-- uv package manager
-- Internet connection (uses RavenDB Cloud free tier)
-
-## Installation
-
-1. Clone the repository:
+1. **Clone the repository**
 ```bash
 git clone <repository-url>
 cd RavenDBGeospatial
 ```
 
-2. Install dependencies using uv:
+2. **Install dependencies**
 ```bash
-uv add fastapi uvicorn ravendb python-multipart
+uv sync
 ```
 
-## RavenDB Configuration
+### Running the Application
 
-This application is configured to use **RavenDB Live Test Server** at `http://live-test.ravendb.net`.
-
-**No local RavenDB installation required!** The application connects to the public test instance.
-
-The database "EVChargerDB" will be created automatically when you run the application for the first time.
-
-### Using a Different RavenDB Instance (Optional)
-
-If you want to use your own RavenDB instance, set the environment variable:
-```bash
-set RAVENDB_URL=http://localhost:8080
-```
-
-Or run RavenDB locally with Docker:
-```bash
-docker run -d -p 8080:8080 -p 38888:38888 ravendb/ravendb
-```
-
-## Running the Application
-
-1. Start the FastAPI server:
 ```bash
 uv run python main.py
 ```
 
-Or using uvicorn directly:
+Open your browser at `http://localhost:8000`
+
+The app automatically:
+- Connects to RavenDB Live Test Server (no local installation needed)
+- Creates the database `ParisFlatDB`
+- Seeds 20 sample flats across Paris
+- Creates a spatial index for geospatial queries
+
+---
+
+## RavenDB Geospatial Queries
+
+This demo showcases two main geospatial query patterns in RavenDB:
+
+### 1. Radius Search (Circle)
+
+Find all flats within a specific distance from a point.
+
+**Query Code:**
+```python
+query = session.query_index_type(Flats_SpatialIndex, Flat)
+
+# Search within radius
+query = query.within_radius_of(
+    "location",
+    radius_km,
+    latitude,
+    longitude,
+    SpatialUnits.KILOMETERS,
+)
+
+# Sort by distance from center
+query = query.order_by_distance("location", latitude, longitude)
+
+results = list(query)
+
+# Get distance metadata
+for flat in results:
+    metadata = session.advanced.get_metadata_for(flat)
+    distance = metadata.get("@spatial", {}).get("Distance")
+```
+
+**API Endpoint:**
 ```bash
-uv run uvicorn main:app --reload
-```
-
-2. Open your browser and navigate to:
-```
-http://localhost:8000
-```
-
-The application will automatically seed the database with sample EV charger data on first run.
-
-## API Endpoints
-
-### Get All EV Chargers
-```
-GET /api/chargers
-```
-
-### Search by Range (Radius)
-```
 POST /api/search/radius
-Content-Type: application/json
-
 {
   "latitude": 48.8566,
   "longitude": 2.3522,
-  "radius_km": 50.0
+  "radius_km": 2.0,
+  "sort_by": "distance"  # or "price"
 }
 ```
 
-## Usage
+### 2. Polygon Search (Custom Area)
 
-### Range-Based Search
-1. Click on the map to set your current location (or manually enter coordinates)
-2. Enter your remaining battery range in kilometers
-3. Click "Find Chargers in Range"
-4. Results will be displayed on the map with a green circle showing your reachable area
-5. Click on any charger marker or result card to view details
-6. Use the "Open in Google Maps" link to navigate to the charging station
+Find all flats within a custom polygon area using WKT (Well-Known Text) format.
 
-### View All EV Chargers
-Click "Show All Chargers" to display all EV charging stations across France.
+**Query Code:**
+```python
+query = session.query_index_type(Flats_SpatialIndex, Flat)
 
-## Project Structure
+# Search within polygon using WKT
+query = query.spatial(
+    "location",
+    lambda criteria: criteria.within(wkt_polygon)
+)
 
+# Optional: sort by distance from center
+if center_latitude and center_longitude:
+    query = query.order_by_distance("location", center_latitude, center_longitude)
+
+results = list(query)
 ```
-RavenDBGeospatial/
-├── main.py              # FastAPI application and API endpoints
-├── models.py            # Data models (EVCharger, GeoPoint, Request/Response models)
-├── seed_data.py         # Sample EV charger data across France
-├── static/
-│   └── index.html       # Frontend with interactive map
-├── pyproject.toml       # Project configuration
-└── README.md            # This file
+
+**API Endpoint:**
+```bash
+POST /api/search/polygon
+{
+  "wkt": "POLYGON((2.3 48.8, 2.4 48.8, 2.4 48.9, 2.3 48.9, 2.3 48.8))",
+  "sort_by": "distance",
+  "center_latitude": 48.85,
+  "center_longitude": 2.35
+}
 ```
+
+### 3. Spatial Index Definition
+
+RavenDB requires a spatial index to perform geospatial queries efficiently:
+
+```python
+class Flats_SpatialIndex(AbstractIndexCreationTask):
+    def __init__(self):
+        super().__init__()
+        self.map = """
+        from flat in docs.Flats
+        select new {
+            flat.title,
+            flat.address,
+            flat.price_per_month,
+            location = this.CreateSpatialField(flat.location.latitude, flat.location.longitude)
+        }
+        """
+```
+
+The index is created automatically on startup:
+```python
+Flats_SpatialIndex().execute(store)
+```
+
+---
+
+## Key Features Demonstrated
+
+✅ **Spatial Indexing** - Automatic indexing of latitude/longitude coordinates
+✅ **Radius Queries** - Find documents within X kilometers from a point
+✅ **Polygon Queries** - Find documents within custom polygon boundaries (WKT)
+✅ **Distance Calculation** - Automatic distance metadata in query results
+✅ **Sorting** - Sort by distance or other fields (price, etc.)
+✅ **Multiple Sort Options** - Distance-based or price-based sorting
+
+---
 
 ## Sample Data
 
-The application includes 18 EV charging stations spread across 6 major French cities:
+The demo includes **20 rental flats** across Paris:
+- Central Paris (Le Marais, Louvre, Saint-Germain, Bastille, Champs-Élysées, Montmartre, Latin Quarter, Eiffel Tower)
+- Outer arrondissements (Passy, Canal Saint-Martin, Belleville, Buttes-Chaumont, Bercy, Auteuil)
+- Near suburbs (Boulogne-Billancourt, Montreuil, Vincennes, Issy-les-Moulineaux, Neuilly-sur-Seine)
 
-- **Paris**: 3 charging stations (Tesla Supercharger, Belib', Ionity)
-- **Lyon**: 3 charging stations (Total Energies, Ionity, Belib')
-- **Marseille**: 3 charging stations (Total Energies, Tesla, Fastned)
-- **Toulouse**: 3 charging stations (Total Energies, Ionity, Tesla)
-- **Nice**: 3 charging stations (Total Energies, Tesla, Ionity)
-- **Bordeaux**: 3 charging stations (Total Energies, Ionity, Tesla)
+Each flat includes:
+- Title, address, location (lat/lng)
+- Price per month, bedrooms, bathrooms
+- Area (sqm), furnished status
+- Availability date, description
 
-Each EV charger includes:
-- Name and operator
-- Full address
-- Geospatial coordinates (latitude/longitude)
-- Charger types (Type 2, CCS, CHAdeMO, Tesla Supercharger)
-- Power rating (kW)
-- Number of ports
-- 24/7 availability
-- District
+---
 
-## RavenDB Geospatial Features Used
+## Technology Stack
 
-- **Spatial Indexing**: Automatic indexing of GeoPoint fields
-- **Within Radius**: `spatial().within_radius()` for circular area searches
-- **WKT Queries**: `spatial().within()` for polygon-based district searches
-- **Distance Calculation**: Automatic distance calculation and sorting
+- **Backend**: FastAPI (Python 3.14+)
+- **Database**: RavenDB (Live Test Server)
+- **Frontend**: HTML/CSS/JavaScript with Leaflet.js
+- **Package Manager**: uv
 
-## Environment Variables
+---
 
-- `RAVENDB_URL`: RavenDB server URL (default: http://live-test.ravendb.net)
+## Configuration
+
+**Default RavenDB Connection:**
+- URL: `http://live-test.ravendb.net`
+- Database: `ParisFlatDB`
+
+**Custom RavenDB Instance (Optional):**
+```bash
+set RAVENDB_URL=http://localhost:8080
+```
+
+**Run RavenDB locally with Docker:**
+```bash
+docker run -d -p 8080:8080 ravendb/ravendb
+```
+
+---
 
 ## License
 
