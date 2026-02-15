@@ -99,3 +99,12 @@ class SearchByRadiusRequest(BaseModel):
     longitude: float
     radius_km: float
     sort_by: Optional[str] = "distance"  # "distance" or "price"
+
+
+class SearchByPolygonRequest(BaseModel):
+    """Request model for polygon-based search."""
+
+    wkt: str  # Well-Known Text format polygon, e.g., "POLYGON((2.3 48.8, 2.4 48.8, 2.4 48.9, 2.3 48.9, 2.3 48.8))"
+    sort_by: Optional[str] = "distance"  # "distance" or "price"
+    center_latitude: Optional[float] = None  # For distance calculation
+    center_longitude: Optional[float] = None  # For distance calculation

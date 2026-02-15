@@ -10,7 +10,7 @@ import os
 from ravendb.documents.indexes.spatial.configuration import SpatialUnits
 from ravendb.serverwide.database_record import DatabaseRecord
 
-from models import Flat, FlatResponse, SearchByRadiusRequest
+from models import Flat, FlatResponse, SearchByRadiusRequest, SearchByPolygonRequest
 from seed_data import SAMPLE_FLATS
 
 # Initialize FastAPI app
@@ -44,6 +44,7 @@ class Flats_SpatialIndex(AbstractIndexCreationTask):
         select new {
             flat.title,
             flat.address,
+            flat.price_per_month,
             location = this.CreateSpatialField(flat.location.latitude, flat.location.longitude)
         }
         """
@@ -195,6 +196,50 @@ async def search_by_radius(request: SearchByRadiusRequest):
             # Get distance metadata
             metadata = session.advanced.get_metadata_for(flat)
             distance = metadata.get("@spatial", {}).get("Distance")
+            response.append(convert_to_response(flat, distance))
+
+        return response
+
+
+@app.post("/api/search/polygon", response_model=List[FlatResponse])
+async def search_by_polygon(request: SearchByPolygonRequest):
+    """
+    Search flats within a polygon area.
+
+    Args:
+        request: Contains WKT polygon string, sort_by option, and optional center coordinates
+
+    Returns:
+        List of flats within the specified polygon, sorted by distance or price
+    """
+    with store.open_session() as session:
+        # Use RavenDB spatial query with the spatial index
+        query = session.query_index_type(Flats_SpatialIndex, Flat)
+
+        # Spatial search within polygon using WKT
+        query = query.spatial(
+            "location",
+            lambda criteria: criteria.within(request.wkt)
+        )
+
+        # Apply sorting based on request
+        if request.sort_by == "price":
+            # Sort by price
+            query = query.order_by("price_per_month")
+        elif request.center_latitude is not None and request.center_longitude is not None:
+            # Sort by distance from center if provided
+            query = query.order_by_distance("location", request.center_latitude, request.center_longitude)
+
+        results = list(query)
+
+        # Get distances if center is provided
+        response = []
+        for flat in results:
+            distance = None
+            if request.center_latitude is not None and request.center_longitude is not None:
+                # Get distance metadata
+                metadata = session.advanced.get_metadata_for(flat)
+                distance = metadata.get("@spatial", {}).get("Distance")
             response.append(convert_to_response(flat, distance))
 
         return response

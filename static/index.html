@@ -56,6 +56,37 @@
             font-size: 13px;
         }
 
+        .mode-toggle {
+            display: flex;
+            gap: 8px;
+            margin-top: 16px;
+            background: #f8f9fa;
+            padding: 4px;
+            border-radius: 8px;
+        }
+
+        .mode-btn {
+            flex: 1;
+            padding: 10px;
+            background: transparent;
+            color: #495057;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .mode-btn:hover {
+            background: #e9ecef;
+        }
+
+        .mode-btn.active {
+            background: #007bff;
+            color: white;
+        }
+
         .search-section {
             padding: 20px;
             border-bottom: 1px solid #f0f0f0;
@@ -148,6 +179,64 @@
             color: #888;
             font-style: italic;
             margin-top: 8px;
+        }
+
+        .polygon-controls {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .polygon-info {
+            background: #e7f3ff;
+            border: 1px solid #b3d9ff;
+            border-radius: 6px;
+            padding: 12px;
+            font-size: 12px;
+            color: #004085;
+            margin-bottom: 12px;
+        }
+
+        .polygon-info strong {
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        .finish-polygon-btn {
+            background: #28a745;
+            color: white;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            transition: all 0.2s;
+            flex: 1;
+        }
+
+        .finish-polygon-btn:hover {
+            background: #218838;
+        }
+
+        .clear-polygon-btn {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .clear-polygon-btn:hover {
+            background: #c82333;
+        }
+
+        .hidden {
+            display: none !important;
         }
 
         .results-panel {
@@ -290,10 +379,16 @@
             <div class="panel-header">
                 <h1>🏠 Paris Flat Finder</h1>
                 <p class="subtitle">Find flats to rent in Paris</p>
+
+                <!-- Mode Toggle -->
+                <div class="mode-toggle">
+                    <button class="mode-btn active" id="modeRadius" onclick="setSearchMode('radius')">📍 Search by Radius</button>
+                    <button class="mode-btn" id="modePolygon" onclick="setSearchMode('polygon')">🔷 Search by Area</button>
+                </div>
             </div>
 
             <!-- Search by Radius -->
-            <div class="search-section">
+            <div class="search-section" id="radiusSection">
                 <h2>📍 Search by Area</h2>
                 <div class="form-group">
                     <label>Latitude</label>
@@ -316,6 +411,35 @@
                 </div>
                 <button onclick="searchByRadius()">Find Flats Nearby</button>
                 <p class="info-text">💡 Click on map to set your search location</p>
+            </div>
+
+            <!-- Search by Polygon -->
+            <div class="search-section hidden" id="polygonSection">
+                <h2>🔷 Draw Search Area</h2>
+
+                <div class="polygon-info">
+                    <strong>How to draw:</strong>
+                    • Click on map to add points (min 3)<br>
+                    • Drag any point to adjust position<br>
+                    • Click "Finish Polygon" or near first point<br>
+                    • Click "Clear" to start over
+                </div>
+
+                <div class="polygon-controls">
+                    <button class="finish-polygon-btn" id="finishPolygonBtn" onclick="closePolygon()" style="display: none;">✓ Finish Polygon</button>
+                    <button class="clear-polygon-btn" onclick="clearPolygon()">✕ Clear Polygon</button>
+                </div>
+
+                <div class="form-group">
+                    <label>Sort Results By</label>
+                    <div class="sort-buttons">
+                        <button class="sort-btn" id="sortDistancePolygon" onclick="setSortBy('distance')">📍 Distance</button>
+                        <button class="sort-btn active" id="sortPricePolygon" onclick="setSortBy('price')">💰 Price</button>
+                    </div>
+                </div>
+
+                <button onclick="searchByPolygon()" id="searchPolygonBtn" disabled>Find Flats in Area</button>
+                <p class="info-text" id="polygonStatus">Draw a polygon on the map to search</p>
             </div>
 
             <!-- Quick Actions -->
@@ -347,49 +471,258 @@
         let searchCircle = null;
         let searchCenterMarker = null;
         let currentSortBy = 'distance';
+        let currentSearchMode = 'radius';
+
+        // Polygon drawing variables
+        let currentPolygon = null;
+        let polygonCenter = null;
+        let polygonPoints = [];
+        let polygonMarkers = [];
+        let tempPolygonLine = null;
+        let isDrawingPolygon = false;
+
+        function setSearchMode(mode) {
+            currentSearchMode = mode;
+
+            // Update mode button states
+            document.getElementById('modeRadius').classList.toggle('active', mode === 'radius');
+            document.getElementById('modePolygon').classList.toggle('active', mode === 'polygon');
+
+            // Show/hide appropriate sections
+            document.getElementById('radiusSection').classList.toggle('hidden', mode !== 'radius');
+            document.getElementById('polygonSection').classList.toggle('hidden', mode !== 'polygon');
+
+            // Enable/disable polygon drawing
+            if (mode === 'polygon') {
+                isDrawingPolygon = true;
+                map.getContainer().style.cursor = 'crosshair';
+            } else {
+                isDrawingPolygon = false;
+                map.getContainer().style.cursor = '';
+                clearPolygon();
+            }
+
+            // Clear previous search results
+            clearMarkers();
+            if (searchCircle) {
+                map.removeLayer(searchCircle);
+                searchCircle = null;
+            }
+            if (searchCenterMarker) {
+                map.removeLayer(searchCenterMarker);
+                searchCenterMarker = null;
+            }
+        }
+
+        function addPolygonPoint(latlng) {
+            // Check if clicking on first point to close polygon
+            if (polygonPoints.length >= 3) {
+                const firstPoint = polygonPoints[0];
+                const distance = map.distance(latlng, firstPoint);
+                if (distance < 20) { // 20 pixels threshold
+                    closePolygon();
+                    return;
+                }
+            }
+
+            // Add point
+            polygonPoints.push(latlng);
+
+            // Create a draggable marker using L.marker with divIcon
+            const marker = L.marker(latlng, {
+                draggable: true,
+                icon: L.divIcon({
+                    className: 'polygon-point-marker',
+                    html: '<div style="width: 12px; height: 12px; background: #007bff; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 4px rgba(0,0,0,0.3);"></div>',
+                    iconSize: [12, 12],
+                    iconAnchor: [6, 6]
+                })
+            }).addTo(map);
+
+            // Handle dragging
+            marker.on('drag', function(e) {
+                const index = polygonMarkers.indexOf(marker);
+                if (index !== -1) {
+                    polygonPoints[index] = e.latlng;
+                    updatePolygonDisplay();
+                }
+            });
+
+            // Prevent map dragging when dragging marker
+            marker.on('mousedown', function() {
+                map.dragging.disable();
+            });
+
+            marker.on('dragend', function() {
+                map.dragging.enable();
+
+                // If polygon is already complete, update it and re-query
+                if (currentPolygon) {
+                    updateCompletedPolygon();
+                }
+            });
+
+            polygonMarkers.push(marker);
+
+            // Update polygon display
+            updatePolygonDisplay();
+
+            // Update status and show finish button if we have 3+ points
+            if (polygonPoints.length < 3) {
+                document.getElementById('polygonStatus').textContent = `${polygonPoints.length} points added. Need at least 3 points to create a polygon.`;
+                document.getElementById('finishPolygonBtn').style.display = 'none';
+            } else {
+                document.getElementById('polygonStatus').textContent = `${polygonPoints.length} points added. Click the first point or "Finish Polygon" to close.`;
+                document.getElementById('finishPolygonBtn').style.display = 'inline-block';
+            }
+        }
+
+        function updatePolygonDisplay() {
+            // Remove old polygon line
+            if (tempPolygonLine) {
+                map.removeLayer(tempPolygonLine);
+            }
+
+            // Draw polygon if we have at least 2 points
+            if (polygonPoints.length >= 2) {
+                tempPolygonLine = L.polyline(polygonPoints, {
+                    color: '#007bff',
+                    weight: 2,
+                    opacity: 0.7,
+                    dashArray: '5, 5'
+                }).addTo(map);
+            }
+        }
+
+        function closePolygon() {
+            if (polygonPoints.length < 3) {
+                alert('Need at least 3 points to create a polygon');
+                return;
+            }
+
+            // Remove temporary line
+            if (tempPolygonLine) {
+                map.removeLayer(tempPolygonLine);
+                tempPolygonLine = null;
+            }
+
+            // Create final polygon
+            if (currentPolygon) {
+                map.removeLayer(currentPolygon);
+            }
+
+            currentPolygon = L.polygon(polygonPoints, {
+                color: '#007bff',
+                fillColor: '#007bff',
+                fillOpacity: 0.2,
+                weight: 2
+            }).addTo(map);
+
+            // Calculate center
+            const bounds = currentPolygon.getBounds();
+            polygonCenter = bounds.getCenter();
+
+            // Enable search button and hide finish button
+            document.getElementById('searchPolygonBtn').disabled = false;
+            document.getElementById('finishPolygonBtn').style.display = 'none';
+            document.getElementById('polygonStatus').textContent = 'Polygon complete! Click "Find Flats in Area" to search';
+
+            // Stop drawing mode
+            isDrawingPolygon = false;
+            map.getContainer().style.cursor = '';
+
+            // Auto-search
+            searchByPolygon();
+        }
 
         function setSortBy(sortBy) {
             currentSortBy = sortBy;
 
-            // Update button states
+            // Update button states for both sections
             document.getElementById('sortDistance').classList.toggle('active', sortBy === 'distance');
             document.getElementById('sortPrice').classList.toggle('active', sortBy === 'price');
+            document.getElementById('sortDistancePolygon').classList.toggle('active', sortBy === 'distance');
+            document.getElementById('sortPricePolygon').classList.toggle('active', sortBy === 'price');
 
-            // Re-run search if we have search parameters
-            const lat = parseFloat(document.getElementById('radiusLat').value);
-            const lng = parseFloat(document.getElementById('radiusLng').value);
-            const radius = parseFloat(document.getElementById('radiusKm').value);
+            // Re-run search based on current mode
+            if (currentSearchMode === 'radius') {
+                const lat = parseFloat(document.getElementById('radiusLat').value);
+                const lng = parseFloat(document.getElementById('radiusLng').value);
+                const radius = parseFloat(document.getElementById('radiusKm').value);
 
-            if (!isNaN(lat) && !isNaN(lng) && !isNaN(radius)) {
-                searchByRadius(false); // Don't auto-zoom when just changing sort
+                if (!isNaN(lat) && !isNaN(lng) && !isNaN(radius)) {
+                    searchByRadius(false);
+                }
+            } else if (currentSearchMode === 'polygon' && currentPolygon) {
+                searchByPolygon(false);
             }
         }
 
-        // Click on map to move search center and trigger search
-        map.on('click', function(e) {
-            // Update input fields
-            document.getElementById('radiusLat').value = e.latlng.lat.toFixed(4);
-            document.getElementById('radiusLng').value = e.latlng.lng.toFixed(4);
-
-            // Remove previous search center marker if exists
-            if (searchCenterMarker) {
-                map.removeLayer(searchCenterMarker);
+        function clearPolygon() {
+            // Remove polygon
+            if (currentPolygon) {
+                map.removeLayer(currentPolygon);
+                currentPolygon = null;
             }
 
-            // Add a distinctive red marker for the search center
-            searchCenterMarker = L.marker([e.latlng.lat, e.latlng.lng], {
-                icon: L.icon({
-                    iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
-                    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
-                    iconSize: [25, 41],
-                    iconAnchor: [12, 41],
-                    popupAnchor: [1, -34],
-                    shadowSize: [41, 41]
-                })
-            }).addTo(map).bindPopup('🎯 Search Center');
+            // Remove temporary line
+            if (tempPolygonLine) {
+                map.removeLayer(tempPolygonLine);
+                tempPolygonLine = null;
+            }
 
-            // Automatically trigger radius search with new location (without auto-zoom)
-            searchByRadius(false);
+            // Remove all markers
+            polygonMarkers.forEach(marker => map.removeLayer(marker));
+            polygonMarkers = [];
+            polygonPoints = [];
+            polygonCenter = null;
+
+            // Reset drawing state
+            isDrawingPolygon = true;
+            map.getContainer().style.cursor = 'crosshair';
+
+            document.getElementById('searchPolygonBtn').disabled = true;
+            document.getElementById('finishPolygonBtn').style.display = 'none';
+            document.getElementById('polygonStatus').textContent = 'Draw a polygon on the map to search';
+
+            // Clear search results
+            clearMarkers();
+        }
+
+        // Click on map to move search center and trigger search (only in radius mode)
+        map.on('click', function(e) {
+            // Handle polygon drawing mode
+            if (currentSearchMode === 'polygon' && isDrawingPolygon) {
+                addPolygonPoint(e.latlng);
+                return;
+            }
+
+            // Handle radius mode
+            if (currentSearchMode === 'radius') {
+                // Update input fields
+                document.getElementById('radiusLat').value = e.latlng.lat.toFixed(4);
+                document.getElementById('radiusLng').value = e.latlng.lng.toFixed(4);
+
+                // Remove previous search center marker if exists
+                if (searchCenterMarker) {
+                    map.removeLayer(searchCenterMarker);
+                }
+
+                // Add a distinctive red marker for the search center
+                searchCenterMarker = L.marker([e.latlng.lat, e.latlng.lng], {
+                    icon: L.icon({
+                        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
+                        shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+                        iconSize: [25, 41],
+                        iconAnchor: [12, 41],
+                        popupAnchor: [1, -34],
+                        shadowSize: [41, 41]
+                    })
+                }).addTo(map).bindPopup('🎯 Search Center');
+
+                // Automatically trigger radius search with new location (without auto-zoom)
+                searchByRadius(false);
+            }
         });
 
         function clearMarkers() {
@@ -511,6 +844,49 @@
             } catch (error) {
                 console.error('Error:', error);
                 alert('Error searching flats');
+            }
+        }
+
+        async function searchByPolygon(autoZoom = true) {
+            if (!currentPolygon) {
+                alert('Please draw a polygon on the map first');
+                return;
+            }
+
+            try {
+                // Convert polygon to WKT format
+                const latlngs = currentPolygon.getLatLngs()[0];
+                const wktCoords = latlngs.map(ll => `${ll.lng} ${ll.lat}`).join(', ');
+                // Close the polygon by adding the first point at the end
+                const firstPoint = latlngs[0];
+                const wkt = `POLYGON((${wktCoords}, ${firstPoint.lng} ${firstPoint.lat}))`;
+
+                const requestBody = {
+                    wkt: wkt,
+                    sort_by: currentSortBy
+                };
+
+                // Add center coordinates if sorting by distance
+                if (currentSortBy === 'distance' && polygonCenter) {
+                    requestBody.center_latitude = polygonCenter.lat;
+                    requestBody.center_longitude = polygonCenter.lng;
+                }
+
+                const response = await fetch('/api/search/polygon', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(requestBody)
+                });
+
+                const flats = await response.json();
+                displayFlats(flats, autoZoom);
+
+                // Update status
+                document.getElementById('polygonStatus').textContent = `Found ${flats.length} flats in the selected area`;
+
+            } catch (error) {
+                console.error('Error:', error);
+                alert('Error searching flats in polygon');
             }
         }
 
