@@ -10,8 +10,17 @@ import os
 from ravendb.documents.indexes.spatial.configuration import SpatialUnits
 from ravendb.serverwide.database_record import DatabaseRecord
 
-from models import Flat, FlatResponse, SearchByRadiusRequest, SearchByPolygonRequest
+from models import (
+    Flat,
+    FlatResponse,
+    SearchByRadiusRequest,
+    SearchByPolygonRequest,
+    District,
+    DistrictResponse,
+    GetDistrictByPointRequest,
+)
 from seed_data import SAMPLE_FLATS
+from seed_districts import SAMPLE_DISTRICTS
 
 # Initialize FastAPI app
 app = FastAPI(title="Paris Flat Finder API")
@@ -46,6 +55,24 @@ class Flats_SpatialIndex(AbstractIndexCreationTask):
             flat.address,
             flat.price_per_month,
             location = this.CreateSpatialField(flat.location.latitude, flat.location.longitude)
+        }
+        """
+
+
+# Define spatial index for districts with polygon boundaries
+class Districts_SpatialIndex(AbstractIndexCreationTask):
+    """
+    Spatial index for district boundaries using WKT polygons.
+    This enables reverse geocoding: given a point, find which district it belongs to.
+    """
+    def __init__(self):
+        super().__init__()
+        self.map = """
+        from district in docs.Districts
+        select new {
+            district.name,
+            district.arrondissement_number,
+            boundary = this.CreateSpatialField(district.boundary_wkt)
         }
         """
 
@@ -115,21 +142,34 @@ async def startup_event():
     # Ensure database exists
     ensure_database_exists()
 
-    # Create spatial index
+    # Create spatial indexes
     Flats_SpatialIndex().execute(store)
+    Districts_SpatialIndex().execute(store)
 
     with store.open_session() as session:
-        # Check if data already exists
-        existing = list(session.query(object_type=Flat).take(1))
+        # Check if flat data already exists
+        existing_flats = list(session.query(object_type=Flat).take(1))
 
-        if not existing:
+        if not existing_flats:
             print("Seeding database with sample flat data...")
             for flat in SAMPLE_FLATS:
                 session.store(flat)
             session.save_changes()
             print(f"Seeded {len(SAMPLE_FLATS)} flats")
         else:
-            print("Database already contains data")
+            print("Flat data already exists")
+
+        # Check if district data already exists
+        existing_districts = list(session.query(object_type=District).take(1))
+
+        if not existing_districts:
+            print("Seeding database with district boundary data...")
+            for district in SAMPLE_DISTRICTS:
+                session.store(district)
+            session.save_changes()
+            print(f"Seeded {len(SAMPLE_DISTRICTS)} districts")
+        else:
+            print("District data already exists")
 
 
 @app.on_event("shutdown")
@@ -243,6 +283,78 @@ async def search_by_polygon(request: SearchByPolygonRequest):
             response.append(convert_to_response(flat, distance))
 
         return response
+
+
+@app.get("/api/districts")
+async def get_all_districts():
+    """
+    Get all districts with their boundary polygons.
+
+    Returns all Paris arrondissements with their WKT polygon boundaries
+    for display on the map.
+
+    Returns:
+        List of all districts with their geometries
+    """
+    with store.open_session() as session:
+        districts = list(session.query(object_type=District))
+
+        return [{
+            "name": district.name,
+            "arrondissement_number": district.arrondissement_number,
+            "description": district.description,
+            "population": district.population,
+            "boundary_wkt": district.boundary_wkt
+        } for district in districts]
+
+
+@app.post("/api/district/by-point", response_model=DistrictResponse)
+async def get_district_by_point(request: GetDistrictByPointRequest):
+    """
+    Reverse geocoding: Find which district contains the given point.
+
+    This demonstrates point-in-polygon spatial queries in RavenDB.
+    When you click on a flat or any point on the map, this endpoint
+    returns which district/arrondissement that point belongs to.
+
+    Args:
+        request: Contains latitude and longitude of the point
+
+    Returns:
+        District information if point is within a district boundary, 404 otherwise
+    """
+    with store.open_session() as session:
+        # Use RavenDB spatial query with the district spatial index
+        query = session.query_index_type(Districts_SpatialIndex, District)
+
+        # Spatial search: find districts where the point is WITHIN the boundary polygon
+        # This is the reverse of polygon search - instead of finding points in a polygon,
+        # we're finding which polygon contains a point
+        point_wkt = f"POINT({request.longitude} {request.latitude})"
+
+        query = query.spatial(
+            "boundary",
+            lambda criteria: criteria.within(point_wkt)
+        )
+
+        results = list(query)
+
+        if results:
+            # Return the first matching district (should only be one)
+            district = results[0]
+            return DistrictResponse(
+                name=district.name,
+                arrondissement_number=district.arrondissement_number,
+                description=district.description,
+                population=district.population,
+            )
+        else:
+            # No district found for this point
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=404,
+                detail=f"No district found for coordinates ({request.latitude}, {request.longitude})"
+            )
 
 
 if __name__ == "__main__":

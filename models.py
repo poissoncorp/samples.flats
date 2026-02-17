@@ -108,3 +108,56 @@ class SearchByPolygonRequest(BaseModel):
     sort_by: Optional[str] = "distance"  # "distance" or "price"
     center_latitude: Optional[float] = None  # For distance calculation
     center_longitude: Optional[float] = None  # For distance calculation
+
+
+class District:
+    """District/Arrondissement model with polygon boundary for RavenDB."""
+
+    def __init__(
+        self,
+        name: str = None,
+        arrondissement_number: Optional[int] = None,
+        boundary_wkt: str = None,  # WKT polygon defining district boundary
+        description: Optional[str] = None,
+        population: Optional[int] = None,
+    ):
+        self.name = name
+        self.arrondissement_number = arrondissement_number
+        self.boundary_wkt = boundary_wkt
+        self.description = description
+        self.population = population
+
+    @classmethod
+    def from_json(cls, json_data: dict):
+        return cls(
+            name=json_data.get("name"),
+            arrondissement_number=json_data.get("arrondissement_number"),
+            boundary_wkt=json_data.get("boundary_wkt"),
+            description=json_data.get("description"),
+            population=json_data.get("population"),
+        )
+
+    def to_json(self) -> dict:
+        return {
+            "name": self.name,
+            "arrondissement_number": self.arrondissement_number,
+            "boundary_wkt": self.boundary_wkt,
+            "description": self.description,
+            "population": self.population,
+        }
+
+
+class DistrictResponse(BaseModel):
+    """Response model for district API."""
+
+    name: str
+    arrondissement_number: Optional[int] = None
+    description: Optional[str] = None
+    population: Optional[int] = None
+
+
+class GetDistrictByPointRequest(BaseModel):
+    """Request model for reverse geocoding - find which district contains a point."""
+
+    latitude: float
+    longitude: float

@@ -368,6 +368,39 @@
         .google-maps-link:hover {
             background: #357ae8;
         }
+
+        /* District info popup styles */
+        .district-popup {
+            min-width: 250px;
+        }
+
+        .district-popup h4 {
+            margin: 0 0 8px 0;
+            color: #007bff;
+            font-size: 16px;
+        }
+
+        .district-popup p {
+            margin: 4px 0;
+            font-size: 13px;
+            color: #333;
+        }
+
+        .district-popup .district-number {
+            display: inline-block;
+            background: #007bff;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .district-popup .not-found {
+            color: #dc3545;
+            font-weight: 500;
+        }
     </style>
 </head>
 <body>
@@ -384,6 +417,7 @@
                 <div class="mode-toggle">
                     <button class="mode-btn active" id="modeRadius" onclick="setSearchMode('radius')">📍 Search by Radius</button>
                     <button class="mode-btn" id="modePolygon" onclick="setSearchMode('polygon')">🔷 Search by Area</button>
+                    <button class="mode-btn" id="modeDistrict" onclick="setSearchMode('district')">🏛️ Search by District</button>
                 </div>
             </div>
 
@@ -442,6 +476,21 @@
                 <p class="info-text" id="polygonStatus">Draw a polygon on the map to search</p>
             </div>
 
+            <!-- Search by District -->
+            <div class="search-section hidden" id="districtSection">
+                <h2>🏛️ Search by District</h2>
+
+                <div class="form-group">
+                    <label for="districtSearchSelect">Select Arrondissement</label>
+                    <select id="districtSearchSelect" onchange="onDistrictSearchSelected()">
+                        <option value="">-- Select a district --</option>
+                    </select>
+                </div>
+
+                <button onclick="searchByDistrict()" id="searchDistrictBtn" disabled>Find Flats in District</button>
+                <p class="info-text" id="districtStatus">Select a district or click on the map</p>
+            </div>
+
             <!-- Quick Actions -->
             <div class="search-section">
                 <button class="secondary" onclick="showAllFlats()">Show All Flats</button>
@@ -481,16 +530,24 @@
         let tempPolygonLine = null;
         let isDrawingPolygon = false;
 
+        // District layers
+        let districtLayers = [];
+        let allDistricts = [];
+        let highlightedDistrict = null;
+        let selectedDistrictForSearch = null;
+
         function setSearchMode(mode) {
             currentSearchMode = mode;
 
             // Update mode button states
             document.getElementById('modeRadius').classList.toggle('active', mode === 'radius');
             document.getElementById('modePolygon').classList.toggle('active', mode === 'polygon');
+            document.getElementById('modeDistrict').classList.toggle('active', mode === 'district');
 
             // Show/hide appropriate sections
             document.getElementById('radiusSection').classList.toggle('hidden', mode !== 'radius');
             document.getElementById('polygonSection').classList.toggle('hidden', mode !== 'polygon');
+            document.getElementById('districtSection').classList.toggle('hidden', mode !== 'district');
 
             // Enable/disable polygon drawing
             if (mode === 'polygon') {
@@ -500,6 +557,15 @@
                 isDrawingPolygon = false;
                 map.getContainer().style.cursor = '';
                 clearPolygon();
+            }
+
+            // Show/hide district layers based on mode
+            if (mode === 'district') {
+                // Show all districts in district mode
+                showAllDistricts();
+            } else {
+                // Hide districts in other modes
+                hideAllDistricts();
             }
 
             // Clear previous search results
@@ -685,15 +751,340 @@
             document.getElementById('finishPolygonBtn').style.display = 'none';
             document.getElementById('polygonStatus').textContent = 'Draw a polygon on the map to search';
 
+            // Unhighlight any highlighted district
+            if (highlightedDistrict) {
+                highlightedDistrict.setStyle({
+                    fillOpacity: 0.1,
+                    weight: 2,
+                    color: '#007bff'
+                });
+                highlightedDistrict = null;
+            }
+
             // Clear search results
             clearMarkers();
         }
 
+        // Function to lookup district by coordinates
+        async function lookupDistrict(lat, lng) {
+            try {
+                const response = await fetch('/api/district/by-point', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        latitude: lat,
+                        longitude: lng
+                    })
+                });
+
+                if (response.ok) {
+                    const district = await response.json();
+                    return district;
+                } else {
+                    return null;
+                }
+            } catch (error) {
+                console.error('Error looking up district:', error);
+                return null;
+            }
+        }
+
+        // Parse WKT POLYGON string to Leaflet coordinates
+        function parseWKTPolygon(wkt) {
+            // Extract coordinates from WKT format: "POLYGON((lon1 lat1, lon2 lat2, ...))"
+            const coordsMatch = wkt.match(/POLYGON\(\((.*?)\)\)/);
+            if (!coordsMatch) return null;
+
+            const coordPairs = coordsMatch[1].split(',').map(pair => {
+                const [lon, lat] = pair.trim().split(' ').map(parseFloat);
+                return [lat, lon]; // Leaflet uses [lat, lng]
+            });
+
+            return coordPairs;
+        }
+
+        // Load and display all districts on the map
+        async function loadDistricts() {
+            try {
+                const response = await fetch('/api/districts');
+                if (!response.ok) {
+                    console.error('Failed to load districts');
+                    return;
+                }
+
+                allDistricts = await response.json();
+                console.log(`Loaded ${allDistricts.length} districts`);
+
+                // Populate district dropdown
+                populateDistrictDropdown();
+
+                // Clear existing district layers
+                districtLayers.forEach(layer => map.removeLayer(layer));
+                districtLayers = [];
+
+                // Add each district as a polygon layer
+                allDistricts.forEach(district => {
+                    const coords = parseWKTPolygon(district.boundary_wkt);
+                    if (!coords) {
+                        console.error(`Failed to parse WKT for district ${district.name}`);
+                        return;
+                    }
+
+                    const polygon = L.polygon(coords, {
+                        color: '#007bff',
+                        weight: 2,
+                        opacity: 0.6,
+                        fillColor: '#007bff',
+                        fillOpacity: 0.1,
+                        className: 'district-polygon'
+                    });
+
+                    // Add popup with district info
+                    polygon.bindPopup(`
+                        <div class="district-popup">
+                            <h4>📍 ${district.name}</h4>
+                            <span class="district-number">Arrondissement ${district.arrondissement_number}</span><br>
+                            <p style="margin-top: 8px;">${district.description}</p>
+                            <p><strong>Population:</strong> ${district.population.toLocaleString()}</p>
+                        </div>
+                    `);
+
+                    // Store district data with the polygon
+                    polygon.districtData = district;
+
+                    // Add click handler to search within this district
+                    polygon.on('click', function(e) {
+                        L.DomEvent.stopPropagation(e);
+                        searchInDistrict(district);
+                    });
+
+                    // Hover effects
+                    polygon.on('mouseover', function() {
+                        this.setStyle({
+                            fillOpacity: 0.3,
+                            weight: 3
+                        });
+                    });
+
+                    polygon.on('mouseout', function() {
+                        // Don't reset if this is the highlighted district
+                        if (highlightedDistrict !== this) {
+                            this.setStyle({
+                                fillOpacity: 0.1,
+                                weight: 2
+                            });
+                        }
+                    });
+
+                    // Don't add to map by default - only show in district mode
+                    districtLayers.push(polygon);
+                });
+
+            } catch (error) {
+                console.error('Error loading districts:', error);
+            }
+        }
+
+        // Populate district dropdown
+        function populateDistrictDropdown() {
+            const selectDistrict = document.getElementById('districtSearchSelect');
+
+            // Clear existing options except the first one
+            selectDistrict.innerHTML = '<option value="">-- Select a district --</option>';
+
+            // Sort districts by arrondissement number
+            const sortedDistricts = [...allDistricts].sort((a, b) =>
+                a.arrondissement_number - b.arrondissement_number
+            );
+
+            // Add district options to dropdown
+            sortedDistricts.forEach(district => {
+                const option = document.createElement('option');
+                option.value = district.arrondissement_number;
+                option.textContent = `${district.arrondissement_number}. ${district.name}`;
+                selectDistrict.appendChild(option);
+            });
+        }
+
+        // Search for flats within a specific district
+        function searchInDistrict(district) {
+            console.log('Searching in district:', district.name);
+
+            // Only works in district mode
+            if (currentSearchMode !== 'district') {
+                return;
+            }
+
+            // Update dropdown
+            document.getElementById('districtSearchSelect').value = district.arrondissement_number;
+            selectedDistrictForSearch = district;
+
+            // Enable search button
+            document.getElementById('searchDistrictBtn').disabled = false;
+            document.getElementById('districtStatus').textContent = `Selected: ${district.name}`;
+            document.getElementById('districtStatus').style.color = '#28a745';
+
+            // Highlight the district
+            highlightDistrict(district);
+
+            // Trigger search
+            searchByDistrict();
+        }
+
+        // Handle district selection from district search dropdown
+        function onDistrictSearchSelected() {
+            const select = document.getElementById('districtSearchSelect');
+            const selectedNumber = parseInt(select.value);
+
+            if (!selectedNumber) {
+                // User deselected - clear selection
+                selectedDistrictForSearch = null;
+                document.getElementById('searchDistrictBtn').disabled = true;
+                document.getElementById('districtStatus').textContent = 'Select a district or click on the map';
+                document.getElementById('districtStatus').style.color = '';
+
+                // Clear highlight
+                if (highlightedDistrict) {
+                    highlightedDistrict.setStyle({
+                        fillOpacity: 0.1,
+                        weight: 2,
+                        color: '#007bff'
+                    });
+                    highlightedDistrict = null;
+                }
+                return;
+            }
+
+            // Find the selected district
+            const district = allDistricts.find(d => d.arrondissement_number === selectedNumber);
+            if (district) {
+                selectedDistrictForSearch = district;
+                document.getElementById('searchDistrictBtn').disabled = false;
+                document.getElementById('districtStatus').textContent = `Selected: ${district.name}`;
+                document.getElementById('districtStatus').style.color = '#28a745';
+
+                // Highlight the district
+                highlightDistrict(district);
+
+                // Zoom to district
+                const districtLayer = districtLayers.find(layer =>
+                    layer.districtData.arrondissement_number === district.arrondissement_number
+                );
+                if (districtLayer) {
+                    map.fitBounds(districtLayer.getBounds(), { padding: [50, 50] });
+                }
+            }
+        }
+
+        // Highlight a specific district
+        function highlightDistrict(district) {
+            // Clear previous highlight
+            if (highlightedDistrict) {
+                highlightedDistrict.setStyle({
+                    fillOpacity: 0.1,
+                    weight: 2,
+                    color: '#007bff'
+                });
+            }
+
+            // Find and highlight the selected district
+            const districtLayer = districtLayers.find(layer =>
+                layer.districtData.arrondissement_number === district.arrondissement_number
+            );
+
+            if (districtLayer) {
+                districtLayer.setStyle({
+                    fillOpacity: 0.3,
+                    weight: 3,
+                    color: '#28a745'
+                });
+                highlightedDistrict = districtLayer;
+            }
+        }
+
+        // Search for flats in the selected district
+        async function searchByDistrict() {
+            if (!selectedDistrictForSearch) {
+                alert('Please select a district first');
+                return;
+            }
+
+            const district = selectedDistrictForSearch;
+            console.log('Searching flats in district:', district.name);
+
+            // Use the existing search by polygon endpoint with district boundary
+            const wkt = district.boundary_wkt;
+
+            try {
+                const response = await fetch('/api/search/polygon', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        wkt: wkt,
+                        sort_by: 'price'  // Always sort by price in district mode
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error('Search failed');
+                }
+
+                const flats = await response.json();
+                displayFlats(flats);
+
+                // Update status
+                document.getElementById('districtStatus').textContent =
+                    `Found ${flats.length} flat${flats.length !== 1 ? 's' : ''} in ${district.name}`;
+                document.getElementById('districtStatus').style.color = '#28a745';
+
+            } catch (error) {
+                console.error('Error searching by district:', error);
+                alert('Failed to search flats. Please try again.');
+            }
+        }
+
+        // Show all district layers
+        function showAllDistricts() {
+            districtLayers.forEach(layer => {
+                if (!map.hasLayer(layer)) {
+                    layer.addTo(map);
+                }
+            });
+        }
+
+        // Hide all district layers
+        function hideAllDistricts() {
+            districtLayers.forEach(layer => {
+                if (map.hasLayer(layer)) {
+                    map.removeLayer(layer);
+                }
+            });
+
+            // Clear highlight
+            if (highlightedDistrict) {
+                highlightedDistrict = null;
+            }
+        }
+
         // Click on map to move search center and trigger search (only in radius mode)
-        map.on('click', function(e) {
+        map.on('click', async function(e) {
             // Handle polygon drawing mode
             if (currentSearchMode === 'polygon' && isDrawingPolygon) {
                 addPolygonPoint(e.latlng);
+                return;
+            }
+
+            // Handle district mode - lookup which district was clicked
+            if (currentSearchMode === 'district') {
+                const district = await lookupDistrict(e.latlng.lat, e.latlng.lng);
+
+                if (district) {
+                    // Found a district - select it
+                    searchInDistrict(district);
+                } else {
+                    // No district found
+                    alert('⚠️ District not found in database for this location');
+                }
                 return;
             }
 
@@ -708,6 +1099,23 @@
                     map.removeLayer(searchCenterMarker);
                 }
 
+                // Lookup district for this location
+                const district = await lookupDistrict(e.latlng.lat, e.latlng.lng);
+
+                let popupContent = '🎯 <strong>Search Center</strong><br>';
+                popupContent += `📍 ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}<br><br>`;
+
+                if (district) {
+                    popupContent += `<div class="district-popup">`;
+                    popupContent += `<h4>📍 ${district.name}</h4>`;
+                    popupContent += `<span class="district-number">Arrondissement ${district.arrondissement_number}</span><br>`;
+                    popupContent += `<p>${district.description}</p>`;
+                    popupContent += `<p><strong>Population:</strong> ${district.population.toLocaleString()}</p>`;
+                    popupContent += `</div>`;
+                } else {
+                    popupContent += `<p class="not-found">⚠️ District not found in database</p>`;
+                }
+
                 // Add a distinctive red marker for the search center
                 searchCenterMarker = L.marker([e.latlng.lat, e.latlng.lng], {
                     icon: L.icon({
@@ -718,7 +1126,7 @@
                         popupAnchor: [1, -34],
                         shadowSize: [41, 41]
                     })
-                }).addTo(map).bindPopup('🎯 Search Center');
+                }).addTo(map).bindPopup(popupContent).openPopup();
 
                 // Automatically trigger radius search with new location (without auto-zoom)
                 searchByRadius(false);
@@ -735,7 +1143,7 @@
             // Note: We keep searchCenterMarker so users can see where they clicked
         }
 
-        function displayFlats(flats, autoZoom = true) {
+        function displayFlats(flats, autoZoom = false) {
             clearMarkers();
 
             const listDiv = document.getElementById('flatList');
@@ -752,7 +1160,7 @@
             }
 
             // Flats are already sorted by the backend based on currentSortBy
-            flats.forEach(flat => {
+            flats.forEach(async flat => {
                 // Add marker to map with blue color for flats
                 const marker = L.marker([flat.latitude, flat.longitude], {
                     icon: L.icon({
@@ -763,19 +1171,39 @@
                         popupAnchor: [1, -34],
                         shadowSize: [41, 41]
                     })
-                })
-                    .addTo(map)
-                    .bindPopup(`
-                        <strong>${flat.title}</strong><br>
-                        ${flat.address}<br>
-                        💰 €${flat.price_per_month}/month<br>
-                        🛏️ ${flat.bedrooms} bed • 🚿 ${flat.bathrooms} bath<br>
-                        📐 ${flat.area_sqm} m²
-                        ${flat.furnished ? '<br>✅ Furnished' : '<br>❌ Unfurnished'}
-                        ${flat.available_from ? '<br>📅 Available: ' + flat.available_from : ''}
-                        ${flat.distance ? '<br>📍 ' + flat.distance.toFixed(2) + ' km away' : ''}
-                        ${flat.google_maps_link ? '<br><a href="' + flat.google_maps_link + '" target="_blank" style="color: #4285f4; text-decoration: none; font-weight: 500;">🗺️ View on Google Maps</a>' : ''}
-                    `);
+                }).addTo(map);
+
+                // Lookup district when marker is clicked
+                marker.on('click', async function() {
+                    const district = await lookupDistrict(flat.latitude, flat.longitude);
+
+                    let popupContent = `<strong>${flat.title}</strong><br>`;
+                    popupContent += `${flat.address}<br>`;
+                    popupContent += `💰 €${flat.price_per_month}/month<br>`;
+                    popupContent += `🛏️ ${flat.bedrooms} bed • 🚿 ${flat.bathrooms} bath<br>`;
+                    popupContent += `📐 ${flat.area_sqm} m²`;
+                    popupContent += flat.furnished ? '<br>✅ Furnished' : '<br>❌ Unfurnished';
+                    popupContent += flat.available_from ? '<br>📅 Available: ' + flat.available_from : '';
+                    popupContent += flat.distance ? '<br>📍 ' + flat.distance.toFixed(2) + ' km away' : '';
+
+                    // Add district information
+                    popupContent += '<br><br>';
+                    if (district) {
+                        popupContent += `<div class="district-popup">`;
+                        popupContent += `<h4>📍 ${district.name}</h4>`;
+                        popupContent += `<span class="district-number">Arrondissement ${district.arrondissement_number}</span><br>`;
+                        popupContent += `<p style="font-size: 12px; margin-top: 6px;">${district.description}</p>`;
+                        popupContent += `<p style="font-size: 12px;"><strong>Population:</strong> ${district.population.toLocaleString()}</p>`;
+                        popupContent += `</div>`;
+                    } else {
+                        popupContent += `<p class="not-found">⚠️ District not found in database</p>`;
+                    }
+
+                    popupContent += flat.google_maps_link ? '<br><a href="' + flat.google_maps_link + '" target="_blank" style="color: #4285f4; text-decoration: none; font-weight: 500;">🗺️ View on Google Maps</a>' : '';
+
+                    marker.bindPopup(popupContent).openPopup();
+                });
+
                 markers.push(marker);
 
                 // Add to list
@@ -901,8 +1329,11 @@
             }
         }
 
-        // Load all flats on page load
-        window.onload = showAllFlats;
+        // Load all flats and districts on page load
+        window.onload = function() {
+            showAllFlats();
+            loadDistricts();
+        };
     </script>
 </body>
 </html>
